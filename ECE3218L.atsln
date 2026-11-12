@@ -19,6 +19,8 @@ Project("{54F91283-7BC4-4236-8FF9-10F437C3AD48}") = "Lab7", "Lab7\Lab7.cproj", "
 EndProject
 Project("{54F91283-7BC4-4236-8FF9-10F437C3AD48}") = "Lab8", "Lab8\Lab8.cproj", "{BA80F233-9B48-4773-B6D0-B9CA4937CE96}"
 EndProject
+Project("{54F91283-7BC4-4236-8FF9-10F437C3AD48}") = "Lab9", "Lab9\Lab9.cproj", "{B96536EE-B91D-47BE-A25C-3A5FF0833218}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|AVR = Debug|AVR
@@ -57,6 +59,10 @@ Global
 		{BA80F233-9B48-4773-B6D0-B9CA4937CE96}.Debug|AVR.Build.0 = Debug|AVR
 		{BA80F233-9B48-4773-B6D0-B9CA4937CE96}.Release|AVR.ActiveCfg = Release|AVR
 		{BA80F233-9B48-4773-B6D0-B9CA4937CE96}.Release|AVR.Build.0 = Release|AVR
+		{B96536EE-B91D-47BE-A25C-3A5FF0833218}.Debug|AVR.ActiveCfg = Debug|AVR
+		{B96536EE-B91D-47BE-A25C-3A5FF0833218}.Debug|AVR.Build.0 = Debug|AVR
+		{B96536EE-B91D-47BE-A25C-3A5FF0833218}.Release|AVR.ActiveCfg = Release|AVR
+		{B96536EE-B91D-47BE-A25C-3A5FF0833218}.Release|AVR.Build.0 = Release|AVR
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
