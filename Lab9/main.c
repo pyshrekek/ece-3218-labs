@@ -27,13 +27,13 @@
 
 // ---- Tuning ------------------------------------------------------------------
 
-#define BASE_LEFT    51    // SL: straight-ahead duty, 51/255 = 20%
-#define BASE_RIGHT   51    // SR: raise or lower one if the robot drifts
-#define KP           32    // P gain / FOLLOW_GAIN_DIV (64)
+#define BASE_LEFT    125   // SL: straight-ahead duty, 125/255 = 49%
+#define BASE_RIGHT   125   // SR: raise or lower one if the robot drifts
+#define KP           70    // P gain / FOLLOW_GAIN_DIV (64)
 #define KI           0     // I gain / FOLLOW_GAIN_DIV, on sum(error)/100
-#define KD           0     // D gain / FOLLOW_GAIN_DIV
-#define SPEED_MIN    -60   // inner wheel may reverse this much on sharp turns
-#define SPEED_MAX    150   // outer wheel limit
+#define KD           520   // D gain / FOLLOW_GAIN_DIV
+#define SPEED_MIN    -50   // inner wheel may reverse this much on sharp turns
+#define SPEED_MAX    255   // outer wheel limit
 
 // Calibration spin: right, left twice as long, right, at CAL_SPEED
 #define CAL_SPEED    50

@@ -1,0 +1,170 @@
+\documentclass[11pt]{article}
+
+% ---------- Packages ----------
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}            % Latin Modern: has bold typewriter for code keywords
+\usepackage{microtype}          % finer line breaking, avoids overfull lines
+\usepackage{array}              % ragged-right p{} table columns
+\usepackage{needspace}          % keep a question heading with its answer
+\usepackage{amsmath, amssymb}   % math
+\usepackage{graphicx}           % \includegraphics
+\usepackage{booktabs}           % nicer tables
+\usepackage{float}              % [H] placement
+\usepackage[font=small, skip=6pt]{caption}
+\usepackage{xcolor}
+\usepackage{listings}        % code blocks, pure TeX (no shell-escape)
+\usepackage[hidelinks]{hyperref}
+
+% ---------- Code block style (applies to every code block) ----------
+\lstdefinestyle{labcode}{
+  language=C,
+  basicstyle=\ttfamily\small,
+  columns=fullflexible, keepspaces=true,   % natural monospace spacing; alignment kept
+  numbers=left, numberstyle=\tiny\color{gray!70}, numbersep=9pt,
+  xleftmargin=2.2em, framexleftmargin=2.2em,   % background covers the number gutter
+  breaklines=true, breakatwhitespace=true,
+  frame=lines, framesep=2mm,
+  backgroundcolor=\color{gray!8},
+  keywordstyle=\color{blue!65!black}\bfseries,
+  commentstyle=\color{green!40!black},
+  stringstyle=\color{orange!85!black},
+  morekeywords={uint8_t,int8_t,int16_t,uint16_t,int32_t,uint32_t,line_cal_t,follow_gains_t,follow_state_t,motor_state_t,pwm_prescale_t},
+  showstringspaces=false,
+  tabsize=4,
+  captionpos=t,
+}
+\lstset{style=labcode}
+\renewcommand{\lstlistingname}{Code}   % caption says "Code 1" instead of "Listing 1"
+
+% Post-lab question in bold, with its answer starting on the next line, unindented.
+\newcommand{\question}[1]{\par\medskip\needspace{4\baselineskip}\noindent\textbf{#1}\par\noindent\ignorespaces}
+
+% ---------- Report info (edit these) ----------
+\newcommand{\course}{ECE 3218L}
+\newcommand{\labtitle}{Lab 9: Sensorimotor Control of the Pololu 3pi+ Robot}
+\newcommand{\studentname}{Daniel Xu}
+\newcommand{\labdate}{11/12/2026}
+
+% article.cls always typesets title -> author -> date, so the date goes in the
+% title block to sit directly under it. \date{} is required; empty means \today.
+\title{\labtitle \\[0.3em] \large \labdate}
+\author{\studentname \\ \small \course{} \,}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Overview}
+In this lab, the sensor reading from Lab 8 and the PWM motor control from Lab 7 were combined into a line follower. Each loop reads all five sensors, finds the line's position, and a PID controller turns that position into left and right wheel speeds. The goal was to follow the track without touching the robot.
+
+\section{Procedure}
+\begin{itemize}
+
+\item \textbf{Setup} Table~\ref{tab:pins} lists the pins, all used the same way as in Labs 7 and 8. Timer1 drives the motors with phase-correct PWM at $N = 1$ (31.4~kHz), the best prescaler from Lab 7, and Timer3 times the sensors.
+
+\begin{table}[H]
+  \centering
+  \caption{Pins used in this lab.}
+  \label{tab:pins}
+  \begin{tabular}{lll}
+    \toprule
+    Pin & Function & Mode \\
+    \midrule
+    PB1, PB2 & Right, left motor direction (PH) & Output \\
+    PB5, PB6 & Right, left motor enable (EN) & Timer1 PWM (OC1A, OC1B) \\
+    PD6, PF7, PF5, PF4, PF1 & Line sensors DN1--DN5 & Charge, then time \\
+    PB7 & IR emitter control & High = on, input = off \\
+    PB3 & Button A & Input, pull-up \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\item \textbf{Calibration} After a press of A, the robot spins right, left and right over the line (300, 600 and 300~ms at a duty of 50) while reading the sensors continuously (Code~\ref{app:main}). Each sensor's fastest and slowest times become its white and black. A sensor that changed by less than 500 ticks (250~$\mu$s) never crossed the line, so the OLED names it and the spin is repeated. This replaces Lab 8's fixed white and black averages with values measured on the actual track.
+
+\item \textbf{Line position} Each reading is scaled to a darkness from 0 (white) to 1000 (black) using its calibration. The line position $x$ is the darkness-weighted average of the sensor positions, as in Lab 8 (Code~\ref{app:linec}). If the total darkness is below 300, there is no line under the robot.
+
+\item \textbf{Steering} The error $e$ is $x$ in tenths of a mm, positive when the line is right of center (Code~\ref{app:followc}). Each loop computes a correction $c$ and the two wheel speeds:
+\begin{equation}
+  c = \frac{1}{64}\left(K_P\, e_n + \frac{K_I}{100} \sum e + K_D\, \frac{e_n - e_{n-8}}{8}\right), \qquad
+  L = S_L + c, \qquad R = S_R - c.
+  \label{eq:pid}
+\end{equation}
+A positive $c$ speeds up the left wheel and slows the right one, turning the robot toward the line. The gains are integers divided by 64 to avoid floating point, so $K_P = 70$ means about 1.1 PWM steps per 0.1~mm of error. The D term uses the slope of the error over the last 8 loops instead of a one-loop difference, which averages out sensor noise. If the line is lost, $e$ is set to $\pm 300$ (the outer sensor's position) on the side where the line was last seen, so the robot turns back toward it.
+
+\item \textbf{Output compare limits} Both speeds are clamped to $[-50, 255]$. \texttt{motors\_set\_speed()} writes the magnitude to OCR1A/OCR1B and the sign to the PH pin, so the output compare registers always stay within 0--255. The $-50$ limit lets the inner wheel reverse slightly on sharp turns.
+
+\item \textbf{Tuning strategy} Start at 20\% duty ($S_L = S_R = 51$) with P only, and raise $K_P$ until the robot keeps up with the curves. Then add $K_D$ to damp the wobble. After that, raise the speed and increase $K_D$ until the robot is smooth again. $K_I$ stayed at 0, since the robot had no steady offset to remove, and an integral would build up through long curves and overshoot on the way out. The OLED shows the gains before each run so they can be copied into the notebook.
+
+\end{itemize}
+
+\section{Results}
+Table~\ref{tab:runs} lists every setting tried, in order.
+
+\begin{table}[H]
+  \centering
+  \caption{Tuning runs. Gains are the code values (divided by 64 in Equation~\ref{eq:pid}), and $K_I = 0$ in every run.}
+  \label{tab:runs}
+  \begin{tabular}{rrrrr>{\raggedright\arraybackslash}p{6.2cm}}
+    \toprule
+    Run & $S_L = S_R$ & Duty & $K_P$ & $K_D$ & Observed behavior \\
+    \midrule
+    1 & 51  & 20\% & 32 & 0   & Smooth, followed the track flawlessly. Completed two laps. \\
+    2 & 51  & 20\% & 50 & 20  & Followed the curves more tightly. \\
+    3 & 100 & 39\% & 50 & 20  & Wiggly, but stayed on the line. \\
+    4 & 100 & 39\% & 14 & 2   & Very wiggly. \\
+    5 & 100 & 39\% & 70 & 200 & Good. Completed two laps. \\
+    6 & 150 & 59\% & 70 & 800 & Wobbly, but completed the track. \\
+    \textbf{7} & \textbf{125} & \textbf{49\%} & \textbf{70} & \textbf{520} & \textbf{Final values.} Completed two laps. \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\noindent P alone was enough at 20\% duty. Each increase in speed brought the wobble back, which more D removed. The D term was changed from a one-loop difference to the 8-loop slope partway through the lab, so $K_D$ values from before and after the change are not directly comparable.
+
+\section{Post-Lab}
+\question{Comment on any unexpected behaviors exhibited by the robot during the experiments.}
+\begin{itemize}
+\item \textbf{Lower gains made it wigglier, not calmer.} Run 4 ($K_P = 14$, $K_D = 2$) was the wiggliest setting. The wheel speeds change the robot's heading, and the heading changes $x$, so P acting on $x$ behaves like a spring: on its own it always overshoots, and a lower $K_P$ only makes the swings slower and wider. Only D, which responds to how fast $x$ is changing, damps the swing, and $K_D = 2$ was far too small to matter.
+\item \textbf{Every speed increase brought the wobble back.} The gains from run 2 wiggled at speed 100, and even $K_D = 800$ left some wobble at 150. At a higher speed the robot travels farther before a correction takes effect, so it overshoots more.
+\item \textbf{D amplified sensor noise.} Loops are only a few milliseconds apart, so the real change in $x$ between two loops is tiny and a one-loop difference is mostly noise, which $K_D$ turned into jitter on the straights. Taking the slope over 8 loops averages that noise out. This is also why the final $K_D$ is so much larger than $K_P$.
+\end{itemize}
+
+\section{Discussion/Conclusion}
+The 3pi+ followed the closed track twice in a row using a PD controller on the calibrated line position, first at 20\% duty with P alone and finally at 49\% duty with $K_P = 70$ and $K_D = 520$. Raising the speed always required more D to damp the overshoot, and averaging the D term over 8 loops kept it from amplifying sensor noise. The integral term was never needed.
+
+\pagebreak
+
+\appendix
+\section{Full Code}
+\label{app:code}
+
+% Read straight from the Lab9 project so the listings always match the code.
+% \footnotesize so long comment lines fit.
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Calibration, tuning values and the follow loop (main.c).},label={app:main}]{../../Lab9/main.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={PID steering interface (follow.h).},label={app:followh}]{../../Lab9/follow.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={PID steering (follow.c).},label={app:followc}]{../../Lab9/follow.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Calibration and line position interface (line.h).},label={app:lineh}]{../../Lab9/line.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Calibration and line position (line.c).},label={app:linec}]{../../Lab9/line.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Sensor interface and pin map (sensors.h).},label={app:sensorsh}]{../../Lab9/sensors.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Parallel sensor reading with Timer3 (sensors.c).},label={app:sensorsc}]{../../Lab9/sensors.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Motor driver interface (motors.h).},label={app:motorsh}]{../../Lab9/motors.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Motor driver: full-speed and PWM modes (motors.c).},label={app:motorsc}]{../../Lab9/motors.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Button A interface (button.h).},label={app:buttonh}]{../../Lab9/button.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Button A input with debouncing (button.c).},label={app:buttonc}]{../../Lab9/button.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Course-provided OLED driver header, with OLED\_writeTextLine() added (OLED.h).},label={app:oledh}]{../../Lab9/OLED.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Course-provided OLED driver, with OLED\_writeTextLine() added (OLED.c).},label={app:oledc}]{../../Lab9/OLED.c}
+
+\end{document}
