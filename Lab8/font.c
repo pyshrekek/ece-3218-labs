@@ -10,7 +10,7 @@
 /// override the font definition.
 #include <avr/pgmspace.h>
 
-extern const uint8_t pololuOledFont[][5] PROGMEM = {
+const uint8_t pololuOledFont[][5] PROGMEM = {
   // First 32 characters omitted because they are custom or blank.
 
   // 0x20 space
