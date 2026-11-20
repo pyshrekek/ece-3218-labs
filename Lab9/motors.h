@@ -18,7 +18,6 @@ typedef enum {
     PRESCALE_1024 = 5    // ~30.6 Hz
 } pwm_prescale_t;
 
-
 #define MOTOR_SPEED_MAX     255
 #define MOTOR_SPEED_QUARTER  64
 
@@ -34,4 +33,4 @@ void motors_set_speed(int16_t left, int16_t right);
 
 void motors_brake(void);
 
-#endif // MOTORS_H
+#endif

@@ -1,13 +1,16 @@
 // ECE 3218 Lab 10: Maze solving with the Pololu 3pi+ robot
 //
-// The maze is black lines on white with square (90 degree) turns and
-// intersections, dead ends, and a black finish area wider than the sensors.
+// Final project ("Maze Solver" handout): find the way through a line maze
+// with the left-hand rule, then run it a second time without taking any
+// dead ends. The maze is black lines on white with square (90 degree) turns
+// and intersections, dead ends, and a black STOP dot wider than the
+// sensors.
 //
 //   1. Put the robot on the start line and press A. It spins over the line
 //      to calibrate the sensors (same as Lab 9).
 //   2. Press A to explore. The robot uses the left-hand rule at every
-//      intersection, recording each turn (maze.h) and cutting out the dead
-//      ends as it goes, until it reaches the finish.
+//      decision point, saving each decision (maze.h) and cutting out the
+//      dead ends as it goes, until it reaches the STOP dot.
 //   3. Put it back on the start and press A to drive the solved path
 //      without any dead ends. Press A again after it finishes to repeat.
 //
@@ -21,10 +24,12 @@
 
 #include <avr/io.h>
 #include <util/delay.h>
+#include <math.h>
 #include <stdio.h>
 #include "OLED.h"
 #include "button.h"
 #include "drive.h"
+#include "encoders.h"
 #include "follow.h"
 #include "line.h"
 #include "maze.h"
@@ -35,22 +40,37 @@
 
 // Line following between intersections: Lab 9's PID, slower, because the
 // robot has to stop at every intersection
-#define EXPLORE_BASE  70    // base PWM duty while exploring
-#define RUN_BASE      70    // base PWM duty on the solved run (try raising)
+#define EXPLORE_BASE  50    // base PWM duty while exploring
+#define RUN_BASE      50    // base PWM duty on the solved run (try raising)
 #define KP            70    // P gain / FOLLOW_GAIN_DIV (64)
 #define KI            0     // I gain / FOLLOW_GAIN_DIV
 #define KD            520   // D gain / FOLLOW_GAIN_DIV
 #define SPEED_MIN     -50   // inner wheel limit
 #define SPEED_MAX     160   // outer wheel limit
 
-// Driving onto an intersection. Tune INCH_MS so that when the robot stops
-// at an intersection, the wheels are on the cross line.
-#define INCH_SPEED    60
-#define INCH_MS       120
+// Wheel encoders. Counts per wheel turn = 12 x gear ratio, so set this for
+// your edition (the gear ratio is on the box and in the user's guide):
+//   Hyper 15:1 -> 183    Standard 30:1 -> 358    Turtle 75:1 -> 910
+#define ENC_COUNTS_PER_REV  358
+#define WHEEL_DIAMETER_MM   32      // 32x7 mm wheels
+#define WHEEL_TRACK_MM      85      // between the wheel centers: measure it
 
-// Turning in place
-#define TURN_SPEED       70
-#define TURN_TIMEOUT_MS  2000   // stop if no line is found (robot lifted)
+// Driving onto an intersection: the distance from DN1/DN5 to the wheel
+// axle, so the wheels stop on the cross line. Measure it, then fine-tune.
+#define INCH_SPEED    40
+#define INCH_MM       30
+
+// Turning in place: TURN_SPEED until 30 degrees before the target, then
+// TURN_SLOW_SPEED (keep it high enough that the robot still turns)
+#define TURN_SPEED       60
+#define TURN_SLOW_SPEED  40
+
+// Stop if an inch or turn takes longer than this (robot stuck or lifted)
+#define MOVE_TIMEOUT_MS  2000
+
+// Stand still this long after braking, so the robot has stopped before it
+// checks the intersection or starts a turn
+#define SETTLE_MS     80
 
 // Ignore branches this long after leaving an intersection
 #define HOLDOFF_MS    150
@@ -79,9 +99,17 @@ static const follow_gains_t run_gains = {
     .speed_min = SPEED_MIN, .speed_max = SPEED_MAX,
 };
 
+// Wheel travel in mm to encoder counts
+#define MM_TO_COUNTS(mm) \
+    ((uint16_t)((mm) * ENC_COUNTS_PER_REV / (M_PI * WHEEL_DIAMETER_MM) + 0.5))
+
 static const drive_config_t drive = {
-    .inch_speed = INCH_SPEED, .inch_ms = INCH_MS,
-    .turn_speed = TURN_SPEED, .turn_timeout_ms = TURN_TIMEOUT_MS,
+    .inch_speed = INCH_SPEED, .inch_counts = MM_TO_COUNTS(INCH_MM),
+    .turn_speed = TURN_SPEED, .turn_slow_speed = TURN_SLOW_SPEED,
+    // Spinning 90 degrees in place, each wheel rolls a quarter of the
+    // circle through both wheels: pi x track / 4
+    .turn_90_counts = MM_TO_COUNTS(M_PI * WHEEL_TRACK_MM / 4),
+    .timeout_ms = MOVE_TIMEOUT_MS, .settle_ms = SETTLE_MS,
     .holdoff_ms = HOLDOFF_MS,
 };
 
@@ -200,19 +228,25 @@ static uint8_t explore(void)
         if (drive_follow(&drive, &explore_gains, &cal) == DRIVE_STOPPED)
             return 0;
 
-        drive_inch(&drive, &cal, &o);
+        if (!drive_inch(&drive, &cal, &o)) {
+            error_screen("Stuck");
+            return 0;
+        }
         if (o.finish)
             return 1;
 
+        // Plain corners are turned but not saved
         char turn = maze_choose(&o, LEFT_HAND);
-        if (!maze_path_add(&path, turn)) {
-            error_screen("Path too long");
-            return 0;
+        if (maze_is_decision(&o)) {
+            if (!maze_path_add(&path, turn)) {
+                error_screen("Path too long");
+                return 0;
+            }
+            show_path();
         }
-        show_path();
 
-        if (!drive_turn(&drive, &cal, turn, &o)) {
-            error_screen("No line in turn");
+        if (!drive_turn(&drive, &cal, turn)) {
+            error_screen("Turn missed line");
             return 0;
         }
     }
@@ -222,12 +256,14 @@ static uint8_t explore(void)
 static void run(void)
 {
     maze_options_t o;
+    uint8_t next = 0;                   // index of the next decision
 
     wait_to_start("Solved", "A = run path");
 
-    for (uint8_t i = 0; ; i++) {
-        if (i < path.length)
-            snprintf(text, sizeof text, "Step %u of %u", i + 1, path.length);
+    for (;;) {
+        if (next < path.length)
+            snprintf(text, sizeof text, "Step %u of %u", next + 1,
+                     path.length);
         else
             snprintf(text, sizeof text, "To finish");
         OLED_writeTextLine(1, text);
@@ -235,27 +271,37 @@ static void run(void)
         if (drive_follow(&drive, &run_gains, &cal) == DRIVE_STOPPED)
             return;
 
-        drive_inch(&drive, &cal, &o);
+        if (!drive_inch(&drive, &cal, &o)) {
+            error_screen("Stuck");
+            return;
+        }
         if (o.finish) {
-            if (i < path.length) {
-                snprintf(message, sizeof message, "Finish early %u", i + 1);
+            if (next < path.length) {
+                snprintf(message, sizeof message, "Finish early %u",
+                         next + 1);
                 error_screen(message);
             }
             return;
         }
-        if (i >= path.length) {
+
+        char turn;
+        if (!maze_is_decision(&o)) {
+            turn = maze_choose(&o, LEFT_HAND);  // plain corner: one way
+        } else if (next >= path.length) {
             error_screen("Missed finish");
             return;
+        } else {
+            turn = path.turns[next++];
+            if (!maze_turn_open(&o, turn)) {
+                snprintf(message, sizeof message, "Step %u: no %c", next,
+                         turn);
+                error_screen(message);
+                return;
+            }
         }
 
-        char turn = path.turns[i];
-        if (!maze_turn_open(&o, turn)) {
-            snprintf(message, sizeof message, "Step %u: no %c", i + 1, turn);
-            error_screen(message);
-            return;
-        }
-        if (!drive_turn(&drive, &cal, turn, &o)) {
-            error_screen("No line in turn");
+        if (!drive_turn(&drive, &cal, turn)) {
+            error_screen("Turn missed line");
             return;
         }
     }
@@ -266,6 +312,7 @@ int main(void)
     motors_init();
     motors_pwm_init(PWM_PRESCALE, 0);
     sensors_init();
+    encoders_init();
     button_a_init();
     OLED_init();
     OLED_reset();

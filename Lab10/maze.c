@@ -11,7 +11,7 @@ char maze_choose(const maze_options_t *o, uint8_t left_hand)
         if (o->straight) return MAZE_STRAIGHT;
         if (o->left)     return MAZE_LEFT;
     }
-    return MAZE_BACK;
+    return MAZE_UTURN;
 }
 
 uint8_t maze_turn_open(const maze_options_t *o, char turn)
@@ -20,9 +20,14 @@ uint8_t maze_turn_open(const maze_options_t *o, char turn)
     case MAZE_LEFT:     return o->left;
     case MAZE_STRAIGHT: return o->straight;
     case MAZE_RIGHT:    return o->right;
-    case MAZE_BACK:     return 1;
+    case MAZE_UTURN:    return 1;
     default:            return 0;
     }
+}
+
+uint8_t maze_is_decision(const maze_options_t *o)
+{
+    return o->left + o->straight + o->right != 1;
 }
 
 void maze_path_reset(maze_path_t *p)
@@ -36,7 +41,7 @@ static uint16_t turn_angle(char turn)
 {
     switch (turn) {
     case MAZE_RIGHT: return 90;
-    case MAZE_BACK:  return 180;
+    case MAZE_UTURN: return 180;
     case MAZE_LEFT:  return 270;
     default:         return 0;
     }
@@ -46,7 +51,7 @@ static char angle_turn(uint16_t angle)
 {
     switch (angle % 360) {
     case 90:  return MAZE_RIGHT;
-    case 180: return MAZE_BACK;
+    case 180: return MAZE_UTURN;
     case 270: return MAZE_LEFT;
     default:  return MAZE_STRAIGHT;
     }
@@ -59,8 +64,8 @@ uint8_t maze_path_add(maze_path_t *p, char turn)
 
     p->turns[p->length++] = turn;
 
-    // Replace "xBy" at the end with one turn
-    while (p->length >= 3 && p->turns[p->length - 2] == MAZE_BACK) {
+    // Replace "xUy" at the end with one turn
+    while (p->length >= 3 && p->turns[p->length - 2] == MAZE_UTURN) {
         uint16_t total = turn_angle(p->turns[p->length - 3])
                        + turn_angle(p->turns[p->length - 2])
                        + turn_angle(p->turns[p->length - 1]);

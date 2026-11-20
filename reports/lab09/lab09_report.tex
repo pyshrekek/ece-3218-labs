@@ -19,7 +19,7 @@
 % ---------- Code block style (applies to every code block) ----------
 \lstdefinestyle{labcode}{
   language=C,
-  basicstyle=\ttfamily\small,
+  basicstyle=\ttfamily\small, 
   columns=fullflexible, keepspaces=true,   % natural monospace spacing; alignment kept
   numbers=left, numberstyle=\tiny\color{gray!70}, numbersep=9pt,
   xleftmargin=2.2em, framexleftmargin=2.2em,   % background covers the number gutter
@@ -59,9 +59,8 @@
 In this lab, the sensor reading from Lab 8 and the PWM motor control from Lab 7 were combined into a line follower. Each loop reads all five sensors, finds the line's position, and a PID controller turns that position into left and right wheel speeds. The goal was to follow the track without touching the robot.
 
 \section{Procedure}
-\begin{itemize}
 
-\item \textbf{Setup} Table~\ref{tab:pins} lists the pins, all used the same way as in Labs 7 and 8. Timer1 drives the motors with phase-correct PWM at $N = 1$ (31.4~kHz), the best prescaler from Lab 7, and Timer3 times the sensors.
+Table~\ref{tab:pins} lists the pins. Timer1 drives the motors using phase-correct PWM at $N = 1$ (31.4~kHz). This was the best prescaler from Lab 7. Timer3 is used to time the sensors, as done in Lab 8.
 
 \begin{table}[H]
   \centering
@@ -80,30 +79,30 @@ In this lab, the sensor reading from Lab 8 and the PWM motor control from Lab 7 
   \end{tabular}
 \end{table}
 
-\item \textbf{Calibration} After a press of A, the robot spins right, left and right over the line (300, 600 and 300~ms at a duty of 50) while reading the sensors continuously (Code~\ref{app:main}). Each sensor's fastest and slowest times become its white and black. A sensor that changed by less than 500 ticks (250~$\mu$s) never crossed the line, so the OLED names it and the spin is repeated. This replaces Lab 8's fixed white and black averages with values measured on the actual track.
+After A is pressed, the robot spins right, left and right over the line while reading the sensors continuously (Code~\ref{app:main}). Each sensor's fastest and slowest times are saved and used to normalize the readings during operation. A sensor that changed by less than 250~$\mu$s never read the line, so the spin is repeated. This ensures that no matter the current lighting conditions, the robot reads the lines accurately.
 
-\item \textbf{Line position} Each reading is scaled to a darkness from 0 (white) to 1000 (black) using its calibration. The line position $x$ is the darkness-weighted average of the sensor positions, as in Lab 8 (Code~\ref{app:linec}). If the total darkness is below 300, there is no line under the robot.
-
-\item \textbf{Steering} The error $e$ is $x$ in tenths of a mm, positive when the line is right of center (Code~\ref{app:followc}). Each loop computes a correction $c$ and the two wheel speeds:
+Each reading is scaled to a darkness from 0 (white) to 1000 (black) using its calibration.
 \begin{equation}
-  c = \frac{1}{64}\left(K_P\, e_n + \frac{K_I}{100} \sum e + K_D\, \frac{e_n - e_{n-8}}{8}\right), \qquad
-  L = S_L + c, \qquad R = S_R - c.
-  \label{eq:pid}
+  d = 1000 \cdot \frac{t - t_{\min}}{t_{\max} - t_{\min}}
+  \label{eq:dark}
 \end{equation}
-A positive $c$ speeds up the left wheel and slows the right one, turning the robot toward the line. The gains are integers divided by 64 to avoid floating point, so $K_P = 70$ means about 1.1 PWM steps per 0.1~mm of error. The D term uses the slope of the error over the last 8 loops instead of a one-loop difference, which averages out sensor noise. If the line is lost, $e$ is set to $\pm 300$ (the outer sensor's position) on the side where the line was last seen, so the robot turns back toward it.
+The range is from 0 to 1000 to avoid floating point operations on the microcontroller, which does not have floating point hardware. The line position $x$ is the darkness-weighted average of the sensor positions, as in Lab 8 (Code~\ref{app:linec}). If the total darkness is below 300, there is no line under the robot.
+\begin{equation}
+  e = x = \frac{\sum_i d_i\, x_i}{\sum_i d_i}
+  \label{eq:error}
+\end{equation}
+The error is in tenths of a mm. It is positive when the line is right of center (Code~\ref{app:followc}). Each loop computes a correction $c$ and the two wheel speeds using a PID controller. A positive $c$ speeds up the left wheel and slows the right one, turning the robot toward the line. The gains are integers divided by 64 to avoid floating point. 
 
-\item \textbf{Output compare limits} Both speeds are clamped to $[-50, 255]$. \texttt{motors\_set\_speed()} writes the magnitude to OCR1A/OCR1B and the sign to the PH pin, so the output compare registers always stay within 0--255. The $-50$ limit lets the inner wheel reverse slightly on sharp turns.
+The D term uses the slope of the error over the last 8 loops instead of a one-loop difference, which averages out sensor noise. This avoids large changes in the motor speed due to just sensor noise. If the line is lost, $e$ is set to $\pm 300$ (the outer sensor's position) on the side where the line was last seen, so the robot turns back toward it.
 
-\item \textbf{Tuning strategy} Start at 20\% duty ($S_L = S_R = 51$) with P only, and raise $K_P$ until the robot keeps up with the curves. Then add $K_D$ to damp the wobble. After that, raise the speed and increase $K_D$ until the robot is smooth again. $K_I$ stayed at 0, since the robot had no steady offset to remove, and an integral would build up through long curves and overshoot on the way out. The OLED shows the gains before each run so they can be copied into the notebook.
-
-\end{itemize}
+The tuning strategy was to start at 20\% duty ($S_L = S_R = 51$) with P only, and raise $K_P$ until the robot keeps up with the curves. There was often wobble after turning, so $K_D$ was used to dampen it. After that, raise the speed and increase $K_D$ until the robot is smooth again. $K_I$ stayed at 0, since the robot had no steady offset to remove. It would only be useful if the robot had consistent drift, which it did not.
 
 \section{Results}
-Table~\ref{tab:runs} lists every setting tried, in order.
+Table~\ref{tab:runs} lists all the tested PID coefficients.
 
 \begin{table}[H]
   \centering
-  \caption{Tuning runs. Gains are the code values (divided by 64 in Equation~\ref{eq:pid}), and $K_I = 0$ in every run.}
+  \caption{Tuning runs. $K_I = 0$ in every run.}
   \label{tab:runs}
   \begin{tabular}{rrrrr>{\raggedright\arraybackslash}p{6.2cm}}
     \toprule
@@ -122,12 +121,13 @@ Table~\ref{tab:runs} lists every setting tried, in order.
 
 \noindent P alone was enough at 20\% duty. Each increase in speed brought the wobble back, which more D removed. The D term was changed from a one-loop difference to the 8-loop slope partway through the lab, so $K_D$ values from before and after the change are not directly comparable.
 
+\needspace{10\baselineskip}
 \section{Post-Lab}
 \question{Comment on any unexpected behaviors exhibited by the robot during the experiments.}
 \begin{itemize}
-\item \textbf{Lower gains made it wigglier, not calmer.} Run 4 ($K_P = 14$, $K_D = 2$) was the wiggliest setting. The wheel speeds change the robot's heading, and the heading changes $x$, so P acting on $x$ behaves like a spring: on its own it always overshoots, and a lower $K_P$ only makes the swings slower and wider. Only D, which responds to how fast $x$ is changing, damps the swing, and $K_D = 2$ was far too small to matter.
-\item \textbf{Every speed increase brought the wobble back.} The gains from run 2 wiggled at speed 100, and even $K_D = 800$ left some wobble at 150. At a higher speed the robot travels farther before a correction takes effect, so it overshoots more.
-\item \textbf{D amplified sensor noise.} Loops are only a few milliseconds apart, so the real change in $x$ between two loops is tiny and a one-loop difference is mostly noise, which $K_D$ turned into jitter on the straights. Taking the slope over 8 loops averages that noise out. This is also why the final $K_D$ is so much larger than $K_P$.
+\item Lower gains made it wigglier, not calmer. Run 4 ($K_P = 14$, $K_D = 2$) was the wiggliest setting.
+\item Every speed increase brought the wobble back. This was expected but could be frustrating to tune. The gains from run 2 wiggled at speed 100, and even $K_D = 800$ left some wobble at 150. At a higher speed the robot travels farther before a correction takes effect, so it overshoots more. This is why the final speed was set to 125 (49\% duty).
+\item Loops are only a few milliseconds apart, so the real change in $x$ between two loops is tiny. Sensor noise one can throw the $K_D$ term off and turns into jitter. Taking the slope over 8 loops averages that noise out. This is also why the final $K_D$ is so much larger than $K_P$.
 \end{itemize}
 
 \section{Discussion/Conclusion}
@@ -141,30 +141,30 @@ The 3pi+ followed the closed track twice in a row using a PD controller on the c
 
 % Read straight from the Lab9 project so the listings always match the code.
 % \footnotesize so long comment lines fit.
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Calibration, tuning values and the follow loop (main.c).},label={app:main}]{../../Lab9/main.c}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={main.c},label={app:main}]{../../Lab9/main.c}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={PID steering interface (follow.h).},label={app:followh}]{../../Lab9/follow.h}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={follow.h},label={app:followh}]{../../Lab9/follow.h}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={PID steering (follow.c).},label={app:followc}]{../../Lab9/follow.c}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={follow.c},label={app:followc}]{../../Lab9/follow.c}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Calibration and line position interface (line.h).},label={app:lineh}]{../../Lab9/line.h}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={line.h},label={app:lineh}]{../../Lab9/line.h}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Calibration and line position (line.c).},label={app:linec}]{../../Lab9/line.c}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={line.c},label={app:linec}]{../../Lab9/line.c}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Sensor interface and pin map (sensors.h).},label={app:sensorsh}]{../../Lab9/sensors.h}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={sensors.h},label={app:sensorsh}]{../../Lab9/sensors.h}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Parallel sensor reading with Timer3 (sensors.c).},label={app:sensorsc}]{../../Lab9/sensors.c}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={sensors.c},label={app:sensorsc}]{../../Lab9/sensors.c}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Motor driver interface (motors.h).},label={app:motorsh}]{../../Lab9/motors.h}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={motors.h},label={app:motorsh}]{../../Lab9/motors.h}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Motor driver: full-speed and PWM modes (motors.c).},label={app:motorsc}]{../../Lab9/motors.c}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={motors.c},label={app:motorsc}]{../../Lab9/motors.c}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Button A interface (button.h).},label={app:buttonh}]{../../Lab9/button.h}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={button.h},label={app:buttonh}]{../../Lab9/button.h}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Button A input with debouncing (button.c).},label={app:buttonc}]{../../Lab9/button.c}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={button.c},label={app:buttonc}]{../../Lab9/button.c}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Course-provided OLED driver header, with OLED\_writeTextLine() added (OLED.h).},label={app:oledh}]{../../Lab9/OLED.h}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={OLED.h},label={app:oledh}]{../../Lab9/OLED.h}
 
-\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={Course-provided OLED driver, with OLED\_writeTextLine() added (OLED.c).},label={app:oledc}]{../../Lab9/OLED.c}
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={OLED.c},label={app:oledc}]{../../Lab9/OLED.c}
 
 \end{document}

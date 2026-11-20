@@ -8,13 +8,15 @@
 //
 //   1. drive_follow()  Follow the line (Lab 9 PID) until DN1 or DN5 sees a
 //                      branch, or every sensor sees white (dead end).
-//   2. drive_inch()    Drive straight for inch_ms so the wheels end up on
-//                      the intersection. DN1/DN5 passing over the cross
-//                      line show a left/right branch; DN2-DN4 still on black
-//                      at the end show the line goes on straight; all five
-//                      on black is the finish area.
-//   3. drive_turn()    Spin until DN3 has left the current line and found
-//                      the next one.
+//   2. drive_inch()    Drive straight inch_counts encoder counts so the
+//                      wheels end up on the intersection. DN1/DN5 passing
+//                      over the cross line show a left/right branch;
+//                      DN2-DN4 still on black at the end show the line goes
+//                      on straight; all five on black for most of the drive
+//                      is the STOP dot.
+//   3. drive_turn()    Spin, measuring the angle with the encoders, and
+//                      stop when DN3 finds a line within 45 degrees of 90
+//                      (left/right) or 180 (U-turn), slowing down near it.
 
 #ifndef DRIVE_H
 #define DRIVE_H
@@ -27,9 +29,13 @@
 // Darkness (0-1000) at or above this counts as "on the line"
 #define DRIVE_DARK         600
 
-// Darkness below this counts as "off the line" (lower than DRIVE_DARK so a
-// sensor on the edge of the line can't flicker between the two)
-#define DRIVE_LIGHT        300
+// All five sensors must be on black for at least this much of drive_inch()
+// to count as the STOP dot. Crossing a tee or 4-way line only covers all
+// five for the few mm where DN2-DN4 and DN1/DN5 are both on it.
+#define DRIVE_FINISH_PERCENT  50
+
+// Turns slow down this many degrees before the target angle
+#define DRIVE_SLOW_DEG  30
 
 // Readings in a row needed to report a branch or a dead end, so one noisy
 // reading can't stop the robot
@@ -37,9 +43,12 @@
 
 typedef struct {
     int16_t  inch_speed;      // PWM duty for driving onto an intersection
-    uint16_t inch_ms;         // how long, from DN1/DN5 to the wheels
+    uint16_t inch_counts;     // encoder counts from DN1/DN5 to the wheels
     int16_t  turn_speed;      // PWM duty of each wheel while spinning
-    uint16_t turn_timeout_ms; // give up on a turn after this long
+    int16_t  turn_slow_speed; // ...near the target angle
+    uint16_t turn_90_counts;  // encoder counts of each wheel for 90 degrees
+    uint16_t timeout_ms;      // give up on an inch or turn after this long
+    uint16_t settle_ms;       // pause after braking, before looking or turning
     uint16_t holdoff_ms;      // ignore branches for this long after starting
 } drive_config_t;
 
@@ -55,15 +64,14 @@ drive_event_t drive_follow(const drive_config_t *c, const follow_gains_t *g,
                            const line_cal_t *cal);
 
 // Drive onto the intersection and report which ways are open. Stops the
-// motors at the end.
-void drive_inch(const drive_config_t *c, const line_cal_t *cal,
-                maze_options_t *o);
+// motors at the end. Returns 0 if the wheels didn't get there within
+// timeout_ms (robot stuck).
+uint8_t drive_inch(const drive_config_t *c, const line_cal_t *cal,
+                   maze_options_t *o);
 
-// Turn in place: MAZE_LEFT, MAZE_RIGHT or MAZE_BACK (MAZE_STRAIGHT does
-// nothing). o is what drive_inch() found here, so a U-turn knows how many
-// lines to spin past. Returns 0 if a line wasn't found within
-// turn_timeout_ms.
-uint8_t drive_turn(const drive_config_t *c, const line_cal_t *cal, char turn,
-                   const maze_options_t *o);
+// Turn in place: MAZE_LEFT, MAZE_RIGHT or MAZE_UTURN (MAZE_STRAIGHT does
+// nothing). Returns 0 if no line was found near the target angle or within
+// timeout_ms.
+uint8_t drive_turn(const drive_config_t *c, const line_cal_t *cal, char turn);
 
 #endif // DRIVE_H

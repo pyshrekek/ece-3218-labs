@@ -1,11 +1,3 @@
-// All five sensors are charged, released and polled together. Each pass of
-// the polling loop packs the five pin levels into one 5-bit number
-// (bit i = sensor i), so the sensors that just went low are
-//
-//     fell = pending & ~levels;
-//
-// Each one gets the current timer value and is removed from `pending`.
-
 #ifndef F_CPU
 #define F_CPU 16000000UL
 #endif
@@ -43,11 +35,9 @@ static inline uint8_t sensor_levels(void)
          | (((f >> DN5) & 1) << 4);
 }
 
-// Driving PB7 low would turn on the bump sensor emitters, so "off" means
-// making PB7 an input with no pull-up.
 static void emitters_off(void)
 {
-    DDRB  &= ~(1 << EMIT);
+    DDRB  &= ~(1 << EMIT); // making PB7 an input with no pull-up.
     PORTB &= ~(1 << EMIT);
 }
 
@@ -59,9 +49,6 @@ static void emitters_on(void)
 
 void sensors_init(void)
 {
-    // PF4, PF5 and PF7 are also JTAG pins and can't be used as I/O while
-    // JTAG is on. JTD must be written twice within 4 cycles, so compute
-    // the value first and then write it twice back to back.
     uint8_t mcucr = MCUCR | (1 << JTD);
     MCUCR = mcucr;
     MCUCR = mcucr;
@@ -90,19 +77,14 @@ void sensors_read(uint16_t values[SENSOR_COUNT])
     DDRF  |= SENSOR_MASK_F;
     _delay_us(CHARGE_US);
 
-    // Release the pins and start timing. Clear DDR before PORT: clearing
-    // PORT first would drive the pins low and drain the capacitors.
-    // Clearing PORT afterwards turns the pull-ups off, which would
-    // otherwise keep the capacitors charged.
+    // Release the pins and start timing
     TCNT3 = 0;
     DDRD  &= ~SENSOR_MASK_D;
     DDRF  &= ~SENSOR_MASK_F;
     PORTD &= ~SENSOR_MASK_D;
     PORTF &= ~SENSOR_MASK_F;
 
-    // Poll until every sensor has gone low or we time out. The time is
-    // read before the pins, so a recorded time is never later than the
-    // real edge.
+    // Poll until every sensor has gone low or we time out
     uint8_t  pending = ALL_SENSORS;
     uint16_t now;
 

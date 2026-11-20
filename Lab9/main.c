@@ -1,16 +1,3 @@
-// ECE 3218 Lab 9: Sensorimotor Control of the Pololu 3pi+ Robot
-//
-// Line follower: Lab 8's sensor reading + Lab 7's PWM motor control, with
-// a PID controller (follow.c) steering on the calibrated line position.
-//
-//   1. Put the robot on the line and press A. It spins left and right over
-//      the line to calibrate every sensor's white and black times.
-//   2. Press A to start following. Press A again to stop; the next press
-//      starts again with the same calibration.
-//
-// All tuning values are the #defines below. They are shown on the OLED
-// before each run so they can be copied into the notebook.
-
 #ifndef F_CPU
 #define F_CPU 16000000UL
 #endif
@@ -25,8 +12,6 @@
 #include "motors.h"
 #include "sensors.h"
 
-// ---- Tuning ------------------------------------------------------------------
-
 #define BASE_LEFT    125   // SL: straight-ahead duty, 125/255 = 49%
 #define BASE_RIGHT   125   // SR: raise or lower one if the robot drifts
 #define KP           70    // P gain / FOLLOW_GAIN_DIV (64)
@@ -35,14 +20,11 @@
 #define SPEED_MIN    -50   // inner wheel may reverse this much on sharp turns
 #define SPEED_MAX    255   // outer wheel limit
 
-// Calibration spin: right, left twice as long, right, at CAL_SPEED
 #define CAL_SPEED    50
 #define CAL_SPIN_MS  300
 
-// Lab 7 found N = 1 (31.4 kHz) the smoothest and quietest PWM prescaler
+// 31.4 kHz
 #define PWM_PRESCALE PRESCALE_1
-
-// -----------------------------------------------------------------------------
 
 static const follow_gains_t gains = {
     .kp = KP, .ki = KI, .kd = KD,
@@ -65,8 +47,7 @@ static void delay_ms(uint16_t ms)
         _delay_ms(1);
 }
 
-// Spin at (left, right) for ms milliseconds, calibrating the whole time.
-// Uses the sensor stopwatch, since each reading takes a different time.
+// Spin for ms milliseconds while calibrating
 static void spin_and_calibrate(line_cal_t *cal, int16_t left, int16_t right,
                                uint16_t ms)
 {
@@ -83,7 +64,7 @@ static void spin_and_calibrate(line_cal_t *cal, int16_t left, int16_t right,
     }
 }
 
-// Spin over the line until every sensor has seen white and black.
+// Spin over the line until every sensor has seen white and black
 static void calibrate(line_cal_t *cal)
 {
     for (;;) {
@@ -111,7 +92,7 @@ static void calibrate(line_cal_t *cal)
     }
 }
 
-// Show the tuning values, then wait for A.
+// Show the tuning values, then wait for A
 static void ready_screen(void)
 {
     OLED_clearDisplayRam();
@@ -130,7 +111,7 @@ static void ready_screen(void)
     delay_ms(500);                      // time to get your hand clear
 }
 
-// Follow the line until A is pressed.
+// Follow the line until A is pressed
 static void follow_line(const line_cal_t *cal)
 {
     uint16_t dark[SENSOR_COUNT];
