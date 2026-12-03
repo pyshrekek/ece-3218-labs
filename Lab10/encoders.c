@@ -11,8 +11,7 @@ static uint8_t read_right_b(void) { return (PINF >> PF0) & 1; }
 static uint8_t read_left_a(void)  { return ((PINB >> PB4) & 1) ^ read_left_b(); }
 static uint8_t read_right_a(void) { return ((PINE >> PE6) & 1) ^ read_right_b(); }
 
-// Quadrature step from the old (a, b) to the new (a, b): +1 one way, -1
-// the other, 0 if nothing changed
+// Quadrature step from the old (a, b) to the new (a, b): +1, -1 or 0
 static int8_t step(uint8_t old_a, uint8_t old_b, uint8_t a, uint8_t b)
 {
     return (int8_t)((a ^ old_b) - (old_a ^ b));

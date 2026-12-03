@@ -1,23 +1,3 @@
-// ECE 3218 Lab 10: Maze solving with the Pololu 3pi+ robot
-//
-// Final project ("Maze Solver" handout): find the way through a line maze
-// with the left-hand rule, then run it a second time without taking any
-// dead ends. The maze is black lines on white with square (90 degree) turns
-// and intersections, dead ends, and a black STOP dot wider than the
-// sensors.
-//
-//   1. Put the robot on the start line and press A. It spins over the line
-//      to calibrate the sensors (same as Lab 9).
-//   2. Press A to explore. The robot uses the left-hand rule at every
-//      decision point, saving each decision (maze.h) and cutting out the
-//      dead ends as it goes, until it reaches the STOP dot.
-//   3. Put it back on the start and press A to drive the solved path
-//      without any dead ends. Press A again after it finishes to repeat.
-//
-// Press A while it is driving to stop. Press RESET to explore again.
-//
-// All tuning values are the #defines below.
-
 #ifndef F_CPU
 #define F_CPU 16000000UL
 #endif
@@ -36,10 +16,7 @@
 #include "motors.h"
 #include "sensors.h"
 
-// ---- Tuning ------------------------------------------------------------------
-
-// Line following between intersections: Lab 9's PID, slower, because the
-// robot has to stop at every intersection
+// Lab 9's PID, slower since the robot stops at every intersection
 #define EXPLORE_BASE  50    // base PWM duty while exploring
 #define RUN_BASE      50    // base PWM duty on the solved run (try raising)
 #define KP            70    // P gain / FOLLOW_GAIN_DIV (64)
@@ -48,28 +25,23 @@
 #define SPEED_MIN     -50   // inner wheel limit
 #define SPEED_MAX     160   // outer wheel limit
 
-// Wheel encoders. Counts per wheel turn = 12 x gear ratio, so set this for
-// your edition (the gear ratio is on the box and in the user's guide):
-//   Hyper 15:1 -> 183    Standard 30:1 -> 358    Turtle 75:1 -> 910
+// Counts per wheel turn: Hyper 183, Standard 358, Turtle 910
 #define ENC_COUNTS_PER_REV  358
 #define WHEEL_DIAMETER_MM   32      // 32x7 mm wheels
 #define WHEEL_TRACK_MM      85      // between the wheel centers: measure it
 
-// Driving onto an intersection: the distance from DN1/DN5 to the wheel
-// axle, so the wheels stop on the cross line. Measure it, then fine-tune.
+// Driving onto an intersection, INCH_MM is from DN1/DN5 to the axle
 #define INCH_SPEED    40
 #define INCH_MM       30
 
-// Turning in place: TURN_SPEED until 30 degrees before the target, then
-// TURN_SLOW_SPEED (keep it high enough that the robot still turns)
+// Turning in place, TURN_SLOW_SPEED for the last 30 degrees
 #define TURN_SPEED       60
 #define TURN_SLOW_SPEED  40
 
 // Stop if an inch or turn takes longer than this (robot stuck or lifted)
 #define MOVE_TIMEOUT_MS  2000
 
-// Stand still this long after braking, so the robot has stopped before it
-// checks the intersection or starts a turn
+// Stand still this long after braking
 #define SETTLE_MS     80
 
 // Ignore branches this long after leaving an intersection
@@ -82,10 +54,8 @@
 #define CAL_SPEED     50
 #define CAL_SPIN_MS   300
 
-// Lab 7 found N = 1 (31.4 kHz) the smoothest and quietest PWM prescaler
+// 31.4 kHz, the smoothest and quietest prescaler in Lab 7
 #define PWM_PRESCALE  PRESCALE_1
-
-// -----------------------------------------------------------------------------
 
 static const follow_gains_t explore_gains = {
     .kp = KP, .ki = KI, .kd = KD,
@@ -106,8 +76,7 @@ static const follow_gains_t run_gains = {
 static const drive_config_t drive = {
     .inch_speed = INCH_SPEED, .inch_counts = MM_TO_COUNTS(INCH_MM),
     .turn_speed = TURN_SPEED, .turn_slow_speed = TURN_SLOW_SPEED,
-    // Spinning 90 degrees in place, each wheel rolls a quarter of the
-    // circle through both wheels: pi x track / 4
+    // Each wheel rolls pi x track / 4 for a 90 degree spin
     .turn_90_counts = MM_TO_COUNTS(M_PI * WHEEL_TRACK_MM / 4),
     .timeout_ms = MOVE_TIMEOUT_MS, .settle_ms = SETTLE_MS,
     .holdoff_ms = HOLDOFF_MS,
@@ -152,10 +121,7 @@ static void error_screen(const char *what)
     button_a_wait();
 }
 
-// ---- Calibration (Lab 9) ------------------------------------------------------
-
-// Spin at (left, right) for ms milliseconds, calibrating the whole time.
-// Uses the sensor stopwatch, since each reading takes a different time.
+// Spin for ms milliseconds while calibrating
 static void spin_and_calibrate(int16_t left, int16_t right, uint16_t ms)
 {
     uint32_t elapsed_us = 0;
@@ -171,8 +137,7 @@ static void spin_and_calibrate(int16_t left, int16_t right, uint16_t ms)
     }
 }
 
-// Spin over the line until every sensor has seen white and black. The spin
-// is left-right-left symmetric, so the robot ends up facing the line again.
+// Spin over the line until every sensor has seen white and black
 static void calibrate(void)
 {
     for (;;) {
@@ -200,8 +165,6 @@ static void calibrate(void)
     }
 }
 
-// ---- Explore and run --------------------------------------------------------
-
 // Wait for A with a title on the top line
 static void wait_to_start(const char *title, const char *prompt)
 {
@@ -215,8 +178,7 @@ static void wait_to_start(const char *title, const char *prompt)
     delay_ms(500);                      // time to get your hand clear
 }
 
-// Explore with the wall-follower rule until the finish. Returns 1 if the
-// finish was found.
+// Explore until the finish, returns 1 if it was found
 static uint8_t explore(void)
 {
     maze_options_t o;
@@ -252,7 +214,7 @@ static uint8_t explore(void)
     }
 }
 
-// Drive the solved path from the start to the finish.
+// Drive the solved path from the start to the finish
 static void run(void)
 {
     maze_options_t o;

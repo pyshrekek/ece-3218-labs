@@ -1,0 +1,217 @@
+\documentclass[11pt]{article}
+
+% ---------- Packages ----------
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}            % Latin Modern: has bold typewriter for code keywords
+\usepackage{microtype}          % finer line breaking, avoids overfull lines
+\usepackage{array}              % ragged-right p{} table columns
+\usepackage{needspace}          % keep a heading with what follows it
+\usepackage{amsmath, amssymb}   % math
+\usepackage{graphicx}           % \includegraphics
+\usepackage{booktabs}           % nicer tables
+\usepackage{float}              % [H] placement
+\usepackage[font=small, skip=6pt]{caption}
+\usepackage{xcolor}
+\usepackage{listings}        % code blocks, pure TeX (no shell-escape)
+\usepackage[hidelinks]{hyperref}
+
+% ---------- Code block style (applies to every code block) ----------
+\lstdefinestyle{labcode}{
+  language=C,
+  basicstyle=\ttfamily\small,
+  columns=fullflexible, keepspaces=true,   % natural monospace spacing; alignment kept
+  numbers=left, numberstyle=\tiny\color{gray!70}, numbersep=9pt,
+  xleftmargin=2.2em, framexleftmargin=2.2em,   % background covers the number gutter
+  breaklines=true, breakatwhitespace=true,
+  frame=lines, framesep=2mm,
+  backgroundcolor=\color{gray!8},
+  keywordstyle=\color{blue!65!black}\bfseries,
+  commentstyle=\color{green!40!black},
+  stringstyle=\color{orange!85!black},
+  morekeywords={uint8_t,int8_t,int16_t,uint16_t,int32_t,uint32_t,line_cal_t,follow_gains_t,follow_state_t,motor_state_t,pwm_prescale_t,maze_options_t,maze_path_t,drive_config_t,drive_event_t},
+  showstringspaces=false,
+  tabsize=4,
+  captionpos=t,
+}
+\lstset{style=labcode}
+\renewcommand{\lstlistingname}{Code}   % caption says "Code 1" instead of "Listing 1"
+
+% Results still to be filled in from the robot runs. Shows in red so none are missed.
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+
+% ---------- Report info (edit these) ----------
+\newcommand{\course}{ECE 3218L}
+\newcommand{\labtitle}{Lab 10: Maze Solving with the Pololu 3pi+ Robot}
+\newcommand{\studentname}{Daniel Xu}
+\newcommand{\labdate}{11/20/2026}
+
+% article.cls always typesets title -> author -> date, so the date goes in the
+% title block to sit directly under it. \date{} is required; empty means \today.
+\title{\labtitle \\[0.3em] \large \labdate}
+\author{\studentname \\ \small \course{} \,}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Overview}
+In this lab, the line follower from Lab 9 was used to solve a line maze. On the first run, the robot explores the maze using the left-hand rule and saves every decision it makes. Dead ends are removed from the saved path as it goes. On the second run, the robot follows the shortened path to the finish without entering any dead ends. The wheel encoders were added to make the turns and the drive onto each intersection precise.
+
+\section{Procedure}
+
+Table~\ref{tab:pins} lists the pins. The motors, line sensors and button are used the same way as in Lab 9. The wheel encoders are new.
+
+\begin{table}[H]
+  \centering
+  \caption{Pins used in this lab.}
+  \label{tab:pins}
+  \begin{tabular}{lll}
+    \toprule
+    Pin & Function & Mode \\
+    \midrule
+    PB1, PB2 & Right, left motor direction (PH) & Output \\
+    PB5, PB6 & Right, left motor enable (EN) & Timer1 PWM (OC1A, OC1B) \\
+    PD6, PF7, PF5, PF4, PF1 & Line sensors DN1--DN5 & Charge, then time \\
+    PB7 & IR emitter control & High = on, input = off \\
+    PB3 & Button A & Input, pull-up \\
+    PB4, PE6 & Left, right encoder A XOR B & Interrupt (PCINT4, INT6) \\
+    PE2, PF0 & Left, right encoder B & Input, pull-up \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The sensors are calibrated the same way as in Lab 9 (Code~\ref{app:main}). Between intersections, the robot follows the line with the Lab 9 PID controller and the same gains, but at a base speed of 50 (20\% duty), since it has to stop at every intersection. A sensor counts as on the line when its darkness is at least 600 out of 1000.
+
+While following the line, the robot watches the outer sensors DN1 and DN5. If either one is on a line for two readings in a row, there is a branch (11100 or 00111 in the handout). If no sensor sees the line for two readings, the line has ended. Branches are ignored for the first 150~ms after leaving an intersection, since DN1 and DN5 can still be over the old cross line (Code~\ref{app:drivec}).
+
+As the handout suggests, the robot then inches forward until its wheels are on the intersection. While driving, DN1 and DN5 pass over any side branches, which shows whether left and right are open. At the end, DN2--DN4 are past the intersection, so if any of them is on a line, straight is open. This separates a ``straight or right'' from a plain right turn, which both read 00111 at first. The STOP dot is the only place where all five sensors stay dark for most of the drive. Crossing a tee or 4-way only covers all five for a few mm, so the robot is at the finish if all five were dark for at least half of the drive.
+
+The distance is measured with the wheel encoders instead of a timer, so it does not change with battery voltage or speed. To save pins, the board XORs encoder channels A and B onto one interrupt pin and connects B to a normal input, so A is recovered as (A XOR B) XOR B. An interrupt runs on every edge and adds or subtracts one count depending on the direction (Code~\ref{app:encc}). Each encoder gives 12 counts per motor revolution, so with the 30:1 gearbox there are $N = 358$ counts per wheel revolution. A distance $d$ becomes
+\begin{equation}
+  n = \frac{d\, N}{\pi D}
+  \label{eq:counts}
+\end{equation}
+counts, where $D = 32$~mm is the wheel diameter. DN1 and DN5 are about 30~mm ahead of the wheels, so the robot inches forward $n = 107$ counts. The direction the counts go depends on the robot, so only the average size of the two counts, $(|n_L| + |n_R|)/2$, is used.
+
+Table~\ref{tab:decisions} shows how the eight decision points from the handout are read and which way the left-hand rule picks. Left is taken over straight, and straight over right. With no way open, the robot makes a U-turn. A plain left or right turn has only one way to go, so it is not a decision point and is not saved.
+
+\begin{table}[H]
+  \centering
+  \caption{The eight decision points from the handout (1 = open).}
+  \label{tab:decisions}
+  \begin{tabular}{lccccc}
+    \toprule
+    Decision point & Left & Straight & Right & Turn taken & Saved \\
+    \midrule
+    Dead end          & 0 & 0 & 0 & U & Yes \\
+    Straight or left  & 1 & 1 & 0 & L & Yes \\
+    Straight or right & 0 & 1 & 1 & S & Yes \\
+    4-way             & 1 & 1 & 1 & L & Yes \\
+    Tee               & 1 & 0 & 1 & L & Yes \\
+    Right turn        & 0 & 0 & 1 & R & No \\
+    Left turn         & 1 & 0 & 0 & L & No \\
+    End               & \multicolumn{3}{c}{all five dark} & Stop & -- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The robot turns in place on its wheels. For a 90$^\circ$ turn, each wheel rolls a quarter of the circle through both wheels. With wheel track $T = 85$~mm, Equation~\ref{eq:counts} gives
+\begin{equation}
+  n_{90} = \frac{\pi T}{4} \cdot \frac{N}{\pi D} = \frac{T N}{4 D} = 238
+  \label{eq:turn}
+\end{equation}
+counts. The encoders only find the angle roughly, and DN3 decides exactly where to stop. Lines leave an intersection every 90$^\circ$, so the robot stops at the first line DN3 sees within 45$^\circ$ of the target, which is 90$^\circ$ for L and R and 180$^\circ$ for U. This skips the line the robot started on and, on a U-turn, a right branch at 90$^\circ$. The robot slows from 60 to 40 for the last 30$^\circ$, so it stops on the line instead of sliding past it. If it turns 45$^\circ$ past the target without finding a line, it stops and shows an error.
+
+Each saved decision is a letter: L, S, R or U. A U means the robot went into a dead end and came back out, so whenever the second-to-last letter is a U, the last three letters are replaced by the one turn that skips the dead end (Code~\ref{app:mazec}). Counting each turn as a clockwise angle (L = 270$^\circ$, S = 0$^\circ$, R = 90$^\circ$, U = 180$^\circ$), that turn is
+\begin{equation}
+  \theta = (\theta_x + 180^\circ + \theta_y) \bmod 360^\circ.
+  \label{eq:reduce}
+\end{equation}
+For example, LUL is $270 + 180 + 270 = 720 \equiv 0^\circ$, which is S, as in the handout. This is checked after every new letter, so a dead end inside another dead end is also removed, which covers the handout's ``multiple passes''. The handout's example, L-L-L-U-L, becomes L-L-S.
+
+The handout asks how many possibilities there are. Nine combinations of $x$U$y$ exist, but only six can happen with the left-hand rule (Table~\ref{tab:reduce}). R is only taken when left and straight are closed, so after coming back out of it, the only way on is the robot's left. S is only taken when left is closed, so it can only be followed by L or S.
+
+\begin{table}[H]
+  \centering
+  \caption{Path reductions possible with the left-hand rule.}
+  \label{tab:reduce}
+  \begin{tabular}{lcccccc}
+    \toprule
+    Saved & LUL & LUS & LUR & SUL & SUS & RUL \\
+    \midrule
+    Replaced by & S & R & U & R & U & U \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+On the second run, the robot uses the same line following, inching and turns, but at each decision point it takes the next letter of the shortened path instead of using the left-hand rule. Plain turns are still taken automatically. If the path asks for a way that is not open, or the robot reaches the finish early or misses it, the robot stops and shows the problem on the OLED. The path is also shown on the OLED as it is built, so it can be checked after the first run.
+
+\section{Results}
+Table~\ref{tab:runs} lists the runs through the maze.
+
+\begin{table}[H]
+  \centering
+  \caption{Maze runs.}
+  \label{tab:runs}
+  \begin{tabular}{r>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{6.2cm}}
+    \toprule
+    Run & Explore path & Shortened path & Observed behavior \\
+    \midrule
+    1 & \todo{path} & \todo{path} & \todo{what happened on both runs} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\noindent \todo{Describe the runs: did the first run find the finish, and did the second run reach it without any dead ends? Note any settings changed between runs.}
+
+\section{Discussion/Conclusion}
+The 3pi+ explored the line maze with the left-hand rule, saving each decision and removing dead ends from the path as it went, then used the shortened path for a second run. Inching forward onto each intersection made it possible to tell a straight-or-right from a plain right turn and the STOP dot from a tee. Measuring the inch and the turns with the encoders kept them the same at any battery level, and letting DN3 pick the exact stopping point within a 90$^\circ$ window kept the turns from stopping on the wrong line. \todo{Final outcome.}
+
+\pagebreak
+
+\appendix
+\section{Full Code}
+\label{app:code}
+
+% Read straight from the Lab10 project so the listings always match the code.
+% \footnotesize so long comment lines fit.
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={main.c},label={app:main}]{../../Lab10/main.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={maze.h},label={app:mazeh}]{../../Lab10/maze.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={maze.c},label={app:mazec}]{../../Lab10/maze.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={drive.h},label={app:driveh}]{../../Lab10/drive.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={drive.c},label={app:drivec}]{../../Lab10/drive.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={encoders.h},label={app:ench}]{../../Lab10/encoders.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={encoders.c},label={app:encc}]{../../Lab10/encoders.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={follow.h},label={app:followh}]{../../Lab10/follow.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={follow.c},label={app:followc}]{../../Lab10/follow.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={line.h},label={app:lineh}]{../../Lab10/line.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={line.c},label={app:linec}]{../../Lab10/line.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={sensors.h},label={app:sensorsh}]{../../Lab10/sensors.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={sensors.c},label={app:sensorsc}]{../../Lab10/sensors.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={motors.h},label={app:motorsh}]{../../Lab10/motors.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={motors.c},label={app:motorsc}]{../../Lab10/motors.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={button.h},label={app:buttonh}]{../../Lab10/button.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={button.c},label={app:buttonc}]{../../Lab10/button.c}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={OLED.h},label={app:oledh}]{../../Lab10/OLED.h}
+
+\lstinputlisting[basicstyle=\ttfamily\footnotesize,caption={OLED.c},label={app:oledc}]{../../Lab10/OLED.c}
+
+\end{document}

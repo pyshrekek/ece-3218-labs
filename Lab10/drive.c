@@ -14,8 +14,7 @@
 static uint16_t raw[SENSOR_COUNT];
 static uint16_t dark[SENSOR_COUNT];
 
-// Time since stopwatch_start(), added up over sensor readings with the
-// sensor stopwatch (each reading takes a different time).
+// Time since stopwatch_start(), added up over sensor readings
 static uint32_t elapsed_us;
 
 static void read_dark(const line_cal_t *cal)
@@ -57,8 +56,7 @@ drive_event_t drive_follow(const drive_config_t *c, const follow_gains_t *g,
         read_dark(cal);
         uint8_t found = line_position(dark, &x);
 
-        // Right after a turn the side sensors can still be over the old
-        // cross line, so don't look for branches until holdoff_ms
+        // The side sensors can still be over the old cross line after a turn
         if (past_ms(c->holdoff_ms) &&
             (dark[DN1] >= DRIVE_DARK || dark[DN5] >= DRIVE_DARK))
             branch++;
@@ -76,8 +74,7 @@ drive_event_t drive_follow(const drive_config_t *c, const follow_gains_t *g,
     }
 }
 
-// Brake and stand still for settle_ms, still reading the sensors, so the
-// robot has stopped before it looks or spins
+// Brake and wait settle_ms so the robot has stopped
 static void brake_and_settle(const drive_config_t *c, const line_cal_t *cal)
 {
     motors_brake();
@@ -94,8 +91,7 @@ static uint8_t all_dark(void)
     return 1;
 }
 
-// How far the wheels have turned since encoders_reset(), in counts: the
-// average of both wheels, ignoring direction
+// Average distance of both wheels since encoders_reset(), in counts
 static uint16_t wheel_travel(void)
 {
     int16_t left, right;
@@ -135,13 +131,11 @@ uint8_t drive_inch(const drive_config_t *c, const line_cal_t *cal,
 
     brake_and_settle(c, cal);
 
-    // The wheels are on the intersection, so the front sensors are past
-    // it: anything they see is the line going on straight
+    // The front sensors are past the intersection, so a line means straight
     o->straight = dark[DN2] >= DRIVE_DARK || dark[DN3] >= DRIVE_DARK ||
                   dark[DN4] >= DRIVE_DARK;
 
-    // A tee or 4-way only covers all five sensors for a few mm, the STOP
-    // dot for most of the drive
+    // A tee covers all five for a few mm, the STOP dot for most of the drive
     o->finish = (uint32_t)all_dark_travel * 100 >=
                 (uint32_t)c->inch_counts * DRIVE_FINISH_PERCENT;
     return 1;
@@ -161,10 +155,7 @@ uint8_t drive_turn(const drive_config_t *c, const line_cal_t *cal, char turn)
     // Left spins counterclockwise; right and U-turn spin clockwise
     int8_t dir = turn == MAZE_LEFT ? -1 : 1;
 
-    // Lines leave an intersection every 90 degrees, so the one we want is
-    // the first line DN3 finds within 45 degrees of the target angle. That
-    // skips the line the robot is on now and, for a U-turn, the right
-    // branch at 90 degrees. The angles come from the encoders.
+    // Stop at the first line within 45 degrees of the target angle
     uint16_t quarter = c->turn_90_counts;
     uint16_t target  = turn == MAZE_UTURN ? 2 * quarter : quarter;
     uint16_t first   = target - quarter / 2;                // -45 degrees
@@ -188,8 +179,7 @@ uint8_t drive_turn(const drive_config_t *c, const line_cal_t *cal, char turn)
             break;
         }
 
-        // Slow down near the target so DN3 stops on the line instead of
-        // sliding past it
+        // Slow down near the target so DN3 stops on the line
         if (turned >= slow_at)
             spin(dir, c->turn_slow_speed);
 

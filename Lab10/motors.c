@@ -1,5 +1,3 @@
-// See motors.h for the pin map and an overview.
-
 #include <avr/io.h>
 #include "motors.h"
 
@@ -9,15 +7,13 @@
 #define R_PWM  PB5   // right motor speed, OC1A
 #define L_PWM  PB6   // left  motor speed, OC1B
 
-// Direction pin level for FORWARD. Pololu's library drives DIR low for
-// forward, so 0 here. If a motor turns the wrong way on your robot,
-// change that motor's value to 1.
+// Direction pin level for forward, change to 1 if a motor runs backwards
 #define L_FWD_LEVEL 0
 #define R_FWD_LEVEL 0
 
 static uint8_t pwm_inverting = 0;   // remembered from motors_pwm_init()
 
-// Set a direction pin for forward (reverse = 0) or reverse (reverse = 1).
+// Set a direction pin for forward or reverse
 static void set_dir(uint8_t pin, uint8_t fwd_level, uint8_t reverse)
 {
     uint8_t level = fwd_level ^ reverse;   // flip the level for reverse
@@ -26,6 +22,7 @@ static void set_dir(uint8_t pin, uint8_t fwd_level, uint8_t reverse)
     else
         PORTB &= ~(1 << pin);
 }
+
 static uint8_t duty_to_ocr(uint8_t duty)
 {
     return pwm_inverting ? (uint8_t)(255 - duty) : duty;
@@ -42,7 +39,7 @@ void motors_init(void)
     DDRB  |=  ((1 << R_DIR) | (1 << L_DIR) | (1 << R_PWM) | (1 << L_PWM));
 }
 
-// One motor in digital mode: speed pin HIGH = full speed, LOW = brake.
+// One motor in digital mode: speed pin HIGH = full speed, LOW = brake
 static void set_full_one(uint8_t dir_pin, uint8_t pwm_pin,
                          uint8_t fwd_level, motor_state_t state)
 {
@@ -68,9 +65,7 @@ void motors_pwm_init(pwm_prescale_t prescale, uint8_t inverting)
     OCR1A = duty_to_ocr(0);
     OCR1B = duty_to_ocr(0);
 
-    // TCCR1A:
-    //   COM1A1:0 and COM1B1:0 = 10 non-inverting, 11 inverting
-    //   WGM11:10 = 01  -> with WGM13:12 = 00 this is Mode 1,
+    // Mode 1 (phase-correct 8-bit), COM1x1:0 = 10 non-inverting, 11 inverting
     TCCR1A = (1 << COM1A1) | (1 << COM1B1) | (1 << WGM10);
     if (pwm_inverting)
         TCCR1A |= (1 << COM1A0) | (1 << COM1B0);
