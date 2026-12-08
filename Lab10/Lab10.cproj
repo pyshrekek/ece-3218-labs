@@ -165,12 +165,6 @@
     <Compile Include="drive.h">
       <SubType>compile</SubType>
     </Compile>
-    <Compile Include="encoders.c">
-      <SubType>compile</SubType>
-    </Compile>
-    <Compile Include="encoders.h">
-      <SubType>compile</SubType>
-    </Compile>
     <Compile Include="OLED.c">
       <SubType>compile</SubType>
     </Compile>

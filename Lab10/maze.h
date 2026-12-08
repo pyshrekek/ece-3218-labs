@@ -30,12 +30,9 @@ char maze_choose(const maze_options_t *o, uint8_t left_hand);
 // 1 if turn is open in o (U is always open)
 uint8_t maze_turn_open(const maze_options_t *o, char turn);
 
-// 1 for a dead end or more than one way to go, 0 for a plain corner
-uint8_t maze_is_decision(const maze_options_t *o);
-
 void maze_path_reset(maze_path_t *p);
 
-// Save a decision and remove any dead end it closes, returns 0 if full
+// Save a turn and remove any dead end it closes, returns 0 if full
 uint8_t maze_path_add(maze_path_t *p, char turn);
 
 #endif

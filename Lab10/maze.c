@@ -25,11 +25,6 @@ uint8_t maze_turn_open(const maze_options_t *o, char turn)
     }
 }
 
-uint8_t maze_is_decision(const maze_options_t *o)
-{
-    return o->left + o->straight + o->right != 1;
-}
-
 void maze_path_reset(maze_path_t *p)
 {
     p->length = 0;
